@@ -86,12 +86,11 @@ rmf_fleet:
       maps:
         L1:
           # Must be a literal absolute path readable on the machine running
-          # the fleet adapter (Jazzy side) -- this yaml is parsed directly,
-          # launch substitutions like $(find-pkg-share ...) do NOT work here.
-          # Resolved from the confirmed deployment path (~/ff_ws/src on the
-          # Jazzy-side WSL instance -- this package's CMakeLists.txt installs
-          # maps/ recursively, so this is where colcon build will put it):
-          map_url: "/home/jetson/ff_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
+          # the fleet adapter -- this yaml is parsed directly, launch
+          # substitutions like $(find-pkg-share ...) do NOT work here. This
+          # is where jetracer_fleet's CMakeLists.txt installs maps/ inside
+          # this repo's container (/ros2_ws is the workspace root).
+          map_url: "/ros2_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
 
     bot2:
       # Distinct from bot1's charger so they don't park on top of each other.
@@ -106,7 +105,7 @@ rmf_fleet:
           # Same static map file as bot1 -- both robots localize against the
           # identical jetracer_map.yaml, so the single L1 reference_coordinates
           # transform below applies to both without per-robot overrides.
-          map_url: "/home/jetson/ff_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
+          map_url: "/ros2_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
 
   robot_state_update_frequency: 10.0
 

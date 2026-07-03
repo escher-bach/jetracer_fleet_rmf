@@ -13,13 +13,14 @@
 {
   mode: "client",
   connect: {
-    // The router runs on the same physical machine as this fleet adapter
-    // (different WSL2 distro, same Windows host) -- WSL2 distros on one host
-    // share a single network namespace/IP, so loopback reaches across distros
-    // with no routing needed. This is NOT the same as
-    // jetracer_zenoh_bridge_ros2dds_client_config.json5's endpoint: that one
-    // runs on a physically separate Jetson reaching the router over real
-    // WiFi, so it needs the router's real LAN IP, not loopback.
+    // Fill in the zenoh router's real endpoint, reachable from wherever this
+    // container actually runs -- 127.0.0.1 only works if the router runs on
+    // the exact same network namespace as this container (e.g. also
+    // container/host with network_mode: host on the same machine); if the
+    // router runs elsewhere (another machine, another WSL2 distro without
+    // shared networking), use its real LAN IP instead. This is NOT the same
+    // endpoint as jetracer_zenoh_bridge_ros2dds_client_config.json5, which
+    // runs on each robot and reaches the router over its own network path.
     endpoints: ["tcp/127.0.0.1:7447"]
   },
   listen: {

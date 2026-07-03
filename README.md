@@ -1,106 +1,186 @@
 # jetracer_fleet_rmf
 
-Single Dockerized workspace that consolidates everything the `multirobot`
-project needed manually assembled in a bare WSL2 instance (`~/ff_ws` +
-`~/ff_venv`) into one `docker compose up`. This repo is standalone -- clone
-it and `docker compose up --build` works with nothing else checked out.
+Dockerized ROS 2 Jazzy workspace running Open-RMF core + `free_fleet_adapter`
++ `jetracer_fleet` (fleet config, map, launch files) for a two-jetracer fleet
+(`bot1`, `bot2`) bridged over Zenoh. Real jetracers stay on ROS 2 Humble;
+this container is the Jazzy-side RMF core / fleet-adapter machine only.
 
-For the *why* behind this architecture (Humble robots + Jazzy RMF core over
-Zenoh, no forked code) and the full validated two-robot results, see the
-`multirobot` project this was consolidated from -- `jetracer-fleet-
-achievement-report.md` is the capstone doc there. This repo's `docker-
-compose.yml` is modelled on `jetracer_remote_machine`'s Docker + WSLg setup.
+Run `docker compose up` from inside a real WSL2 Linux distro terminal (not
+Windows-side PowerShell/Git Bash) -- GUI passthrough for RViz needs
+`DISPLAY`/`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` and `/mnt/wslg` to exist, which
+only happens inside an actual WSL2 session.
 
-## What's in the image
+## One-time configuration
 
-- `osrf/ros:jazzy-desktop-full-noble` base (full desktop, so RViz works)
-- `ros-jazzy-rmf-dev` (Open-RMF core, apt) + `ros-jazzy-rmw-cyclonedds-cpp`
-- `/opt/ff_venv` -- a `--system-site-packages` venv with the Python deps
-  `free_fleet_adapter` needs and that aren't apt packages
-  (`eclipse-zenoh==1.5.0`, `pycdr2`, `rosbags`, `nudged`)
-- `/ros2_ws` -- a colcon workspace, source in `/ros2_ws/src`
+1. **Router endpoint** -- edit
+   [`src/jetracer_fleet/config/zenoh/jetracer_fleet_adapter_zenoh_config.json5`](src/jetracer_fleet/config/zenoh/jetracer_fleet_adapter_zenoh_config.json5),
+   `connect.endpoints`, to the real `tcp/<ROUTER_IP>:7447` of the Zenoh
+   router your robots' bridges connect to. `127.0.0.1` only works if the
+   router shares this container's network namespace.
+2. **RViz config** -- drop a `rmf_fixed.rviz` into [`rviz_configs/`](rviz_configs/README.md)
+   (`/floorplan` topic, `Transient Local` durability, docks un-collapsed).
+   Mounted to `/root/rviz_configs/rmf_fixed.rviz` in the container.
+3. **`ROS_DOMAIN_ID`** -- `.env`, defaults to `55`. Must match whatever the
+   rest of your ROS graph uses.
+4. Build and start the container:
+   ```bash
+   docker compose up --build -d
+   docker exec -it jetracer_fleet_rmf bash
+   ```
+   Every shell in the container already has ROS, the fleet-adapter venv, and
+   the workspace sourced -- no manual `source` steps needed before any
+   command below.
 
-## Source layout
+## Step 1 — Humble side: verify each robot independently
 
-| Package | Where it comes from | Portable by default? |
-|---|---|---|
-| `free_fleet` | `git clone` from `open-rmf/free_fleet` (branch `main`), baked into the image at build time | Yes |
-| `rmf_demos` | `git clone` from `open-rmf/rmf_demos`, pinned to tag `2.3.0`, baked into the image at build time (minus `rmf_demos_gz` -- see Notes) | Yes |
-| `jetracer_fleet` | Vendored directly in this repo at [`src/jetracer_fleet`](src/jetracer_fleet), bind-mounted live into the container | Yes |
+`Nav2RobotAdapter`'s init blocks per-robot and raises if a robot's `tf`
+never arrives -- and nothing isolates that failure to just the broken
+robot. **If one robot isn't healthy when you launch the fleet adapter, it
+kills every other robot's session too, not just that one.** Check both
+robots separately, before touching the container, and don't continue until
+both pass.
 
-Nothing here assumes a sibling checkout exists. `jetracer_fleet` is this
-project's own package (map, fleet config, launch files), so it lives in this
-repo rather than being pulled from anywhere else.
+Per robot, already running on its own Jetson (not started by this repo):
 
-### Building against a local checkout instead
+1. `jetracer_ros2`'s `localization_launch.py` -- chains the motor
+   driver/EKF, LiDAR + laser filter, `map_server`+`amcl`, and Nav2:
+   ```bash
+   ros2 launch jetracer_ros2 localization_launch.py \
+     map:=<path to jetracer_map.yaml on this Jetson> use_sim_time:=false
+   ```
+2. That robot's `zenoh-bridge-ros2dds` client, namespaced `/bot1` (or
+   `/bot2`), connected to the router.
 
-If you're actively developing `free_fleet` or `rmf_demos` themselves (e.g.
-against the `multirobot` checkout this was consolidated from) and want the
-container to build your exact local files instead of the cloned copies:
-
-```bash
-cp docker-compose.override.yml.example docker-compose.override.yml
-# edit the host paths in docker-compose.override.yml to match your machine
-```
-
-`docker-compose.override.yml` is gitignored -- it's a this-machine-only
-convenience, never required for `docker compose up` to work.
-
-The container's `entrypoint.sh` runs `colcon build --symlink-install` on
-every start, so it picks up whatever's mounted (incrementally -- the build
-cache lives in named volumes `ff_build`/`ff_install`/`ff_log`, so this is
-fast after the first run).
-
-## Usage
-
-```bash
-docker compose up --build
-```
-
-RViz and other GUI windows render on the host via WSLg (`DISPLAY`/
-`WAYLAND_DISPLAY`/`/mnt/wslg` passed through; native-Ubuntu users will need
-to adjust these for their own display server).
-
-Open a shell in the running container for the actual RMF/fleet-adapter
-commands:
+Verify, on/against each Jetson:
 
 ```bash
-docker exec -it jetracer_fleet_rmf bash
+ros2 run tf2_ros tf2_echo map base_footprint   # must print a live, updating transform
+ros2 action list                               # expect /navigate_to_pose
 ```
 
-Every shell in the container already has ROS, `/opt/ff_venv`, and the
-workspace sourced (baked into `.bashrc`), so the runbook commands from
-`multirobot` (bringing up RMF core, starting the fleet adapter, dispatching
-tasks) work unmodified from here -- just without the manual `source
-~/ff_venv/bin/activate` / `source ~/ff_ws/install/setup.bash` steps those
-docs describe, since this image does that for you.
+If either fails, stop and fix that robot first.
 
-Two things still need a one-time edit, since they're deployment-specific and
-not something this repo can know in advance:
+## Step 2 — container: bring up RMF core (also launches RViz)
 
-- The real router IP in
-  `src/jetracer_fleet/config/zenoh/jetracer_fleet_adapter_zenoh_config.json5`
-  (`tcp/<ROUTER_IP>:7447`) -- edit it directly here, it's mounted live into
-  the container.
-- Drop `rmf_fixed.rviz` into `./rviz_configs/` (see
-  [`rviz_configs/README.md`](rviz_configs/README.md)) -- mounted to
-  `/root/rviz_configs/rmf_fixed.rviz` in the container.
+```bash
+ros2 launch $(ros2 pkg prefix free_fleet_examples)/share/free_fleet_examples/include/rmf_common.launch.xml \
+  config_file:=$(ros2 pkg prefix jetracer_fleet)/share/jetracer_fleet/maps/jetracer/jetracer.building.yaml \
+  headless:=false \
+  viz_config_file:=/root/rviz_configs/rmf_fixed.rviz
+```
 
-`ROS_DOMAIN_ID` defaults to `55` via `.env`; change it there if it needs to
-differ on your network.
+RViz should open showing the jetracer floorplan. No robot markers yet --
+expected, the fleet adapter hasn't registered anything.
 
-## Notes
+## Step 3 — container: start the fleet adapter
 
-- `network_mode: host` + `privileged: true` mirror `jetracer_remote_machine`
-  -- needed for Zenoh multicast scouting / router discovery and WSLg's GUI
-  sockets to work without extra plumbing.
-- This container is the Jazzy fleet-adapter/RMF-core side only. It talks
-  Zenoh as a *client* (the `eclipse-zenoh` Python package in `/opt/ff_venv`)
-  -- it does not run its own `zenoh-bridge-ros2dds`. That binary belongs on
-  or near the robots and at the router, neither of which this repo owns.
-- `rmf_demos_gz` (Gazebo Harmonic simulation launch files) is deliberately
-  dropped -- it pulls in a full Gazebo build (`gz_sim_vendor`,
-  `ros_gz_bridge`) that was never part of the original real-robot setup
-  either. `colcon build` is run with `--packages-skip rmf_demos_gz`
-  everywhere so this stays true even if you override `rmf_demos` with a
+New terminal, `docker exec -it jetracer_fleet_rmf bash` again:
+
+```bash
+ros2 launch jetracer_fleet jetracer_fleet_adapter.launch.xml
+```
+
+Watch for, once per robot:
+
+```
+Finished configuring Easy Full Control adapter for fleet [jetracer_fleet]
+Initializing robot [bot1]...
+Adding robot [bot1] to fleet [jetracer_fleet].
+Added a robot named [bot1] with participant ID [0]
+Successfully added robot [bot1] to the fleet [jetracer_fleet].
+Initializing robot [bot2]...
+...
+Successfully added robot [bot2] to the fleet [jetracer_fleet].
+```
+
+If it dies partway through `bot2`'s init, `bot1` goes down with it -- go
+back to Step 1 and re-verify `bot2`.
+
+Each robot then runs its initial parking task (`bot1` → `inventory`,
+`bot2` → `diamond`, per `finishing_request: "park"` in
+[`jetracer_fleet_config.yaml`](src/jetracer_fleet/config/fleet/jetracer_fleet_config.yaml)).
+
+## Step 4 — verify in RViz
+
+Two robot markers (`bot1` at `inventory`, `bot2` at `diamond`) should appear
+at their real physical positions. Don't proceed until both are live and
+tracking correctly.
+
+## Step 5 — dispatch tasks
+
+The map is a single lane chain
+(`inventory–v3–top–v4–diamond–v6–bottom–v8–v9–door`, no alternate routes),
+so any two-robot activity forces real lane-sharing -- a genuinely useful
+test of traffic negotiation, not a lucky non-collision.
+
+**Head-on contention** (send them toward each other):
+```bash
+ros2 run rmf_demos_tasks dispatch_go_to_place -F jetracer_fleet -R bot1 -p door
+ros2 run rmf_demos_tasks dispatch_go_to_place -F jetracer_fleet -R bot2 -p inventory
+```
+Expect one robot to yield/wait along the shared lane, not both proceeding.
+
+**Same-direction following**:
+```bash
+ros2 run rmf_demos_tasks dispatch_go_to_place -F jetracer_fleet -R bot1 -p bottom
+sleep 5
+ros2 run rmf_demos_tasks dispatch_go_to_place -F jetracer_fleet -R bot2 -p bottom
+```
+Expect a safe gap (`profile.vicinity`, 0.3m), not overlap.
+
+**Auto-bid allocation** (no `-R` -- nearer/idle robot should get it):
+```bash
+ros2 run rmf_demos_tasks dispatch_patrol -p top -n 1 -st 0
+```
+
+**Simultaneous dispatch, two tasks** (should split one-per-robot):
+```bash
+ros2 run rmf_demos_tasks dispatch_patrol -p top -n 1 -st 0
+ros2 run rmf_demos_tasks dispatch_patrol -p bottom -n 1 -st 0
+```
+
+**Cancel mid-negotiation**:
+```bash
+ros2 run rmf_demos_tasks cancel_task -id <task_id from a dispatch response>
+```
+Confirm the remaining robot's plan doesn't end up stuck or replanning into
+a loop.
+
+## Shutdown order
+
+Ctrl+C in reverse: fleet adapter (Step 3) → RMF core/RViz (Step 2). Leave
+each robot's `localization_launch.py`, zenoh bridge, and the router running
+-- this repo doesn't own their lifecycle.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Fleet adapter dies initializing `bot2`, and `bot1` (already added) disappears too | `bot2` wasn't actually healthy -- re-verify Step 1 for `bot2` before relaunching |
+| `Initializing robot [botN]...` but never `Added a robot` | Zenoh reachability -- confirm that robot's bridge and the router are up, and `jetracer_fleet_adapter_zenoh_config.json5`'s `connect.endpoints` matches the real router address |
+| RViz never opens, or `ros2 launch` GUI-related errors | You're not running `docker compose up`/`exec` from inside a real WSL2 distro terminal -- see the note at the top |
+| `Unable to find nearest charging waypoint` | The `charger:` waypoint needs a nav-graph vertex tagged `is_charger: true` in `jetracer.building.yaml` |
+| Task queued but robot never moves, dispatcher logs `waypoint name for Place [X] cannot be found in the navigation graph` | That named vertex has no lane connecting it -- `building_map_generator nav` silently prunes unreachable vertices |
+| Marker appears and moves in the right *shape* but offset/rotated from the real robot | `reference_coordinates` transform issue, not map scale |
+| One robot never gets dispatched anything | Check fleet adapter logs for `Added a robot named [botN]...` -- if it never appeared, it's a Step 1 problem |
+| Both robots stop, seemingly deadlocked on the same lane segment | Check the RMF-core terminal for traffic-negotiation warnings -- on this single-strand map this is the first real exercise of that logic, not necessarily a config typo |
+
+## Notes on this repo's structure
+
+- `free_fleet` (branch `main`) and `rmf_demos` (tag `2.3.0`, minus
+  `rmf_demos_gz` -- see below) are cloned from GitHub at image-build time,
+  so cloning this repo alone is enough to build it.
+- `jetracer_fleet` is vendored directly at [`src/jetracer_fleet`](src/jetracer_fleet)
+  and bind-mounted live into the container.
+- `rmf_demos_gz` (Gazebo Harmonic simulation launch files) is dropped --
+  this fleet runs on real hardware over Zenoh, not simulation, and that
+  package pulls in a full Gazebo build (`gz_sim_vendor`, `ros_gz_bridge`)
+  that was never needed. `colcon build` runs with `--packages-skip
+  rmf_demos_gz` everywhere, including if `rmf_demos` is overridden with a
   local checkout that still has the directory.
+- To build against local checkouts of `free_fleet`/`rmf_demos` instead of
+  the cloned copies, copy `docker-compose.override.yml.example` to
+  `docker-compose.override.yml` (gitignored) and fill in your paths.
+- No GPU passthrough is configured -- RViz renders via Mesa software
+  rasterization inside the container. Fine here: no Gazebo, no CUDA
+  workload, nothing GPU-bound in this pipeline.

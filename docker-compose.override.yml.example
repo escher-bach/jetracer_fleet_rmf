@@ -4,15 +4,14 @@
 # time (see Dockerfile), so `docker compose up --build` works standalone
 # right after cloning this repo, no other checkout needed.
 #
-# If you also have a local checkout of free_fleet and/or rmf_demos (e.g. the
-# `multirobot` project this was consolidated from) and want the container to
-# build against those exact files instead of the cloned copies, copy this
-# file to `docker-compose.override.yml` (docker compose picks it up
-# automatically, and it's gitignored so it stays local to this machine) and
-# adjust the host paths below.
+# If you have a separate local checkout of free_fleet and/or rmf_demos and
+# want the container to build against those exact files instead of the
+# cloned copies, copy this file to `docker-compose.override.yml` (docker
+# compose picks it up automatically, and it's gitignored so it stays local
+# to this machine) and fill in the host paths below.
 
 services:
   jetracer-fleet-rmf:
     volumes:
-      - ../multirobot/free_fleet:/ros2_ws/src/free_fleet
-      - ../multirobot/rmf_demos:/ros2_ws/src/rmf_demos
+      - /path/to/your/free_fleet:/ros2_ws/src/free_fleet
+      - /path/to/your/rmf_demos:/ros2_ws/src/rmf_demos
