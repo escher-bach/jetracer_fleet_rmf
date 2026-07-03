@@ -1,0 +1,49 @@
+services:
+  jetracer-fleet-rmf:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: jetracer-fleet-rmf:latest
+    container_name: jetracer_fleet_rmf
+    network_mode: "host"
+    ipc: "host"
+
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-55}
+      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      # WSLg / X11 GUI passthrough (RViz)
+      - DISPLAY=${DISPLAY}
+      - WAYLAND_DISPLAY=${WAYLAND_DISPLAY}
+      - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}
+
+    volumes:
+      # WSLg X11 and Wayland sockets for GUI passthrough
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - /mnt/wslg:/mnt/wslg
+
+      # jetracer_fleet lives in this repo (src/jetracer_fleet) -- mounted
+      # live so edits on the host land in the container without a rebuild.
+      # free_fleet/rmf_demos are cloned from GitHub at image-build time (see
+      # Dockerfile); to build against a local checkout of either instead,
+      # copy docker-compose.override.yml.example to
+      # docker-compose.override.yml (gitignored) and fill in the paths.
+      - ./src/jetracer_fleet:/ros2_ws/src/jetracer_fleet
+
+      # rmf_fixed.rviz (the corrected RViz config from the e2e runbooks)
+      # goes here -- see rviz_configs/README.md
+      - ./rviz_configs:/root/rviz_configs
+
+      # Persist the colcon build cache across restarts (seeded from the
+      # image's baked-in free_fleet/rmf_demos build on first run)
+      - ff_build:/ros2_ws/build
+      - ff_install:/ros2_ws/install
+      - ff_log:/ros2_ws/log
+
+    privileged: true
+    tty: true
+    stdin_open: true
+
+volumes:
+  ff_build:
+  ff_install:
+  ff_log:

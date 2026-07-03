@@ -1,0 +1,128 @@
+# FLEET CONFIG =================================================================
+# RMF Fleet parameters, tuned against src/jetracer_ros2/config/{nav2_params.yaml,
+# amcl_params.yaml,ekf.yaml} in jetracer_ros2_port (read-only reference, not
+# modified). Values called out below differ from the free_fleet_examples TB3
+# template on purpose -- see inline comments.
+
+rmf_fleet:
+  name: "jetracer_fleet"
+  limits:
+    # nav2_params.yaml's FollowPath.desired_linear_vel is 0.3 m/s -- use that as
+    # the top speed. No linear acceleration limit is set anywhere in the real
+    # nav2 config (RegulatedPurePursuitController doesn't take one), so 0.5 here
+    # is a conservative placeholder, not a measured value -- tune against real
+    # behavior.
+    linear: [0.3, 0.5]
+    # 0.6 rad/s derived from v/min_turning_radius = 0.3 / 0.50 (nav2_params.yaml's
+    # regulated_linear_scaling_min_radius / SmacPlannerHybrid.minimum_turning_radius,
+    # both 0.50m, matching the physical Ackermann chassis). 1.5 matches
+    # FollowPath.max_angular_accel exactly.
+    angular: [0.6, 1.5]
+  profile: # Robot profile is modelled as a circle
+    # jetracer's actual footprint (nav2_params.yaml costmap footprint) is a
+    # 0.20m x 0.16m rectangle: [[-0.10,-0.08],[0.10,-0.08],[0.10,0.08],[-0.10,0.08]].
+    # Bounding circle radius = sqrt(0.10^2+0.08^2) ~= 0.128m; rounded up for margin.
+    footprint: 0.15
+    # TB3 example used 0.5 for a ~0.34m-diameter robot (~1.5x diameter). jetracer's
+    # diagonal is ~0.26m, so scaled down proportionally -- untuned, adjust once you
+    # see real traffic behavior.
+    vicinity: 0.3
+  reversible: True # matches nav2_params.yaml's FollowPath.allow_reversing: true
+  # Battery accounting is fully disabled below (account_for_battery_drain: False)
+  # because jetracer.cpp (the robot's firmware driver) has no battery publisher at
+  # all -- it only publishes imu, odom, and motor/l|rvel|set. These battery_system/
+  # mechanical_system/ambient_system/tool_system values are therefore unused
+  # placeholders, kept only because the fleet config schema expects the keys to
+  # exist; do not treat them as real jetracer specs.
+  battery_system:
+    voltage: 12.0
+    capacity: 24.0
+    charging_current: 5.0
+  mechanical_system:
+    mass: 20.0
+    moment_of_inertia: 10.0
+    friction_coefficient: 0.22
+  ambient_system:
+    power: 20.0
+  tool_system:
+    power: 0.0
+  recharge_threshold: 0.10
+  recharge_soc: 1.0
+  publish_fleet_state: 10.0
+  account_for_battery_drain: False # no battery sensor/topic exists on jetracer
+  task_capabilities:
+    loop: True
+    delivery: True
+  # No real charging dock exists for jetracer, so "park" (return to a named
+  # waypoint) instead of "charge".
+  finishing_request: "park"
+  responsive_wait: True
+  robots:
+    # Namespaced /bot1 and /bot2 on the existing Humble-side router-mode
+    # zenoh-bridge-ros2dds that the robots already connect through -- these
+    # keys must match those namespaces exactly (Nav2RobotAdapter uses the
+    # `robots:` key itself as the zenoh topic namespace prefix).
+    bot1:
+      # "inventory" is an existing named waypoint in jetracer.building.yaml.
+      # Used here only as the "park" destination (finishing_request above),
+      # not a real charger -- rename to whichever waypoint you want it to
+      # return to when idle.
+      charger: "inventory"
+      responsive_wait: False
+      navigation_stack: 2
+      # Bumped from the free_fleet_examples default of 5s -- on real hardware,
+      # AMCL convergence + the EKF's startup fusion window take longer than
+      # the fake/simulated robot node did.
+      init_timeout_sec: 20
+      initial_map: "L1"
+      # Bumped from the default 1.0s -- real WiFi introduces latency the
+      # loopback WSL2 test never saw (see production-hardening notes in
+      # real-robot-integration-next-steps.md, Stage F).
+      service_call_timeout_sec: 2.0
+      # map_frame/robot_frame both default to 'map'/'base_footprint' in
+      # Nav2RobotAdapter, which already match jetracer's real frames
+      # (confirmed in amcl_params.yaml: global_frame_id/base_frame_id, and
+      # ekf.yaml: base_link_frame) -- intentionally left unset here.
+      maps:
+        L1:
+          # Must be a literal absolute path readable on the machine running
+          # the fleet adapter (Jazzy side) -- this yaml is parsed directly,
+          # launch substitutions like $(find-pkg-share ...) do NOT work here.
+          # Resolved from the confirmed deployment path (~/ff_ws/src on the
+          # Jazzy-side WSL instance -- this package's CMakeLists.txt installs
+          # maps/ recursively, so this is where colcon build will put it):
+          map_url: "/home/jetson/ff_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
+
+    bot2:
+      # Distinct from bot1's charger so they don't park on top of each other.
+      charger: "diamond"
+      responsive_wait: False
+      navigation_stack: 2
+      init_timeout_sec: 20
+      initial_map: "L1"
+      service_call_timeout_sec: 2.0
+      maps:
+        L1:
+          # Same static map file as bot1 -- both robots localize against the
+          # identical jetracer_map.yaml, so the single L1 reference_coordinates
+          # transform below applies to both without per-robot overrides.
+          map_url: "/home/jetson/ff_ws/install/jetracer_fleet/share/jetracer_fleet/maps/jetracer/jetracer_map.yaml"
+
+  robot_state_update_frequency: 10.0
+
+
+# TRANSFORM CONFIG =============================================================
+# For computing transforms between Robot and RMF coordinate systems.
+# Cross-validated (see conversation) against jetracer_map.yaml's real
+# origin/resolution -- residuals were all <10cm across all 4 points, so this
+# data is trustworthy as-is. No re-calibration needed.
+reference_coordinates:
+  L1:
+    rmf: [[7.4, -3.0],
+          [2.1, -7.5],
+          [3.85, -9.15],
+          [2.75, -2.75]]
+    robot: [[2.9757, 3.0418],
+          [-2.3074, -1.3244],
+          [-0.5689, -2.9622],
+          [-1.6280, 3.3966]]

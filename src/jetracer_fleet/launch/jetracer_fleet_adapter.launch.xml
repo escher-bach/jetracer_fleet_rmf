@@ -1,0 +1,24 @@
+<?xml version='1.0' ?>
+
+<!--
+  Equivalent of free_fleet_examples/launch/nav2_tb3_simulation_fleet_adapter.launch.xml,
+  but invokes the free_fleet_adapter package's fleet_adapter.py executable
+  directly instead of including its fleet_adapter.launch.xml wrapper, since
+  that wrapper doesn't expose the zenoh config CLI option (see
+  jetracer_fleet_adapter_zenoh_config.json5 for why that matters for a real
+  deployment). free_fleet_adapter itself is not modified; this is purely an
+  alternate, more complete launch entry point.
+-->
+<launch>
+  <arg name="server_uri" default="" description="URI of the api server to transmit state and task information."/>
+  <arg name="config_file" default="$(find-pkg-share jetracer_fleet)/config/fleet/jetracer_fleet_config.yaml"/>
+  <arg name="nav_graph_file" default="$(find-pkg-share jetracer_fleet)/maps/jetracer/nav_graphs/0.yaml"/>
+  <arg name="zenoh_config" default="$(find-pkg-share jetracer_fleet)/config/zenoh/jetracer_fleet_adapter_zenoh_config.json5"/>
+
+  <node pkg="free_fleet_adapter"
+        exec="fleet_adapter.py"
+        args="-c $(var config_file) -n $(var nav_graph_file) --zenoh-config $(var zenoh_config)"
+        output="both">
+    <param name="server_uri" value="$(var server_uri)"/>
+  </node>
+</launch>
